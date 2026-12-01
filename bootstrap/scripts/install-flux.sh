@@ -86,8 +86,8 @@ function install_aso {
 
   # Wait for cert-manager to be ready
   echo "Waiting for cert-manager to be ready..." 
-  cert_manager_pod="$(kubectl get pod -n cert-manager --no-headers=true | awk '/cert-manager-webhook/{print $1}')"
-  wait_for_k8s_resource "pod" "$cert_manager_pod" "cert-manager" "Ready"
+  wait_for_k8s_resource "pod" "cert-manager-webhook" "cert-manager" "Ready" 120 \
+    "app.kubernetes.io/component=webhook,app.kubernetes.io/instance=cert-manager"
   wait_for_k8s_resource "svc" "cert-manager-webhook" "cert-manager" ""
   wait_for_k8s_resource "mutatingwebhookconfiguration" "cert-manager-webhook" "" ""
 
@@ -123,7 +123,7 @@ function install_aso {
   wait_for_k8s_resource "pod" "$pod" "azureserviceoperator-system" "Ready" 150
   done
   wait_for_k8s_resource "svc" "azureserviceoperator-webhook-service" "azureserviceoperator-system" ""
-  wait_for_k8s_resource "mutatingwebhookconfiguration" "azureserviceoperator-mutating-webhook-configuration" "" ""
+  wait_for_k8s_resource "mutatingwebhookconfiguration" "azureserviceoperator-managedidentity-mwh" "" ""
 }
 
 
@@ -145,11 +145,35 @@ function flux_github_app_secret {
 function install_flux {
 # Generating WI ResourceGroup manifest
 echo "Deploying Flux - Generating WI manifests"
-download_files "https://api.github.com/repos/hmcts/cnp-flux-config/contents/apps/flux-system/workload-identity" \
-"${TMP_DIR}/gotk" \
-"s|\${WI_CLUSTER}|$ENVIRONMENT-$CLUSTER_NAME|g" \
-"s|\${ENVIRONMENT}|$ENVIRONMENT|g" \
-"s|\${ISSUER_URL}|$ISSUER_URL|g"
+
+WI_FOLDER="apps/flux-system/${CLUSTER_ENV}/workload-identity"
+WI_FOLDER_CHECK="${FLUX_CONFIG_URL}/${WI_FOLDER}/kustomization.yaml"
+
+if curl --output /dev/null --silent --head --fail "${WI_FOLDER_CHECK}"; then
+  echo "Using env-specific workload-identity folder for ${CLUSTER_ENV}"
+  download_files "https://api.github.com/repos/hmcts/cnp-flux-config/contents/${WI_FOLDER}" \
+  "${TMP_DIR}/gotk" \
+  "s|\${WI_CLUSTER}|$ENVIRONMENT-$CLUSTER_NAME|g" \
+  "s|\${ENVIRONMENT}|$ENVIRONMENT|g" \
+  "s|\${ISSUER_URL}|$ISSUER_URL|g"
+else
+  echo "Using shared workload-identity folder"
+  download_files "https://api.github.com/repos/hmcts/cnp-flux-config/contents/apps/flux-system/workload-identity" \
+  "${TMP_DIR}/gotk" \
+  "s|\${WI_CLUSTER}|$ENVIRONMENT-$CLUSTER_NAME|g" \
+  "s|\${ENVIRONMENT}|$ENVIRONMENT|g" \
+  "s|\${ISSUER_URL}|$ISSUER_URL|g"
+fi
+
+# Check if aso-controller-settings-patch.yaml exists for this environment
+ASO_PATCH_URL="${FLUX_CONFIG_URL}/apps/flux-system/${CLUSTER_ENV}/base/aso-controller-settings-patch.yaml"
+if curl --output /dev/null --silent --head --fail "$ASO_PATCH_URL"; then
+    ASO_PATCH_RESOURCE="- ${ASO_PATCH_URL}"
+    echo "ASO controller settings patch found for environment ${CLUSTER_ENV}"
+else
+    ASO_PATCH_RESOURCE=""
+    echo "ASO controller settings patch not found for environment ${CLUSTER_ENV}, skipping"
+fi
 
 # Generating Kustomization manifest
 echo "Deploying Flux - Generating Kustomization manifest"
@@ -164,6 +188,7 @@ resources:
   - workload-identity-federated-credential.yaml
   - workload-identity-ua-identity.yaml
   - workload-identity-rg.yaml
+  ${ASO_PATCH_RESOURCE}
 patches:
   - path: ${FLUX_CONFIG_URL}/apps/flux-system/base/patches/workload-identity-deployment-patch.yaml
   - path: ${FLUX_CONFIG_URL}/apps/flux-system/serviceaccount/${CLUSTER_ENV}.yaml

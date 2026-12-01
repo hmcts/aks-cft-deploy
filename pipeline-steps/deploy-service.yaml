@@ -1,16 +1,18 @@
 parameters:
-  environment: ''
-  location: ''
-  stack: ''
-  project: ''
-  tfvars: ''
-  serviceConnection: ''
-  tfInitSub: ''
-  targetCommand: ''
+  environment: ""
+  location: ""
+  stack: ""
+  project: ""
+  tfvars: ""
+  serviceConnection: ""
+  fallbackGenerateIdToken: false
+  tfInitSub: ""
+  targetCommand: ""
   setClusterNumbersEnvVar: false
-  action: ''
-  terraformSubscriptionID: ''
-  backendAzureRmResourceGroupName: ''
+  action: ""
+  terraformSubscriptionID: ""
+  backendAzureRmResourceGroupName: ""
+  publishPlanResults: false
 
 steps:
   - template: steps/terraform.yaml@cnp-azuredevops-libraries
@@ -20,12 +22,14 @@ steps:
       component: ${{ parameters.stack }}
       location: ${{ parameters.location }}
       serviceConnection: ${{ parameters.serviceConnection }}
+      fallbackGenerateIdToken: ${{ parameters.fallbackGenerateIdToken }}
+      backendResourceGroupName: ${{ parameters.backendAzureRmResourceGroupName }}
       terraformInitSubscription: ${{ parameters.tfInitSub }}
       product: ${{ parameters.product }}
+      publishPlanResults: ${{ parameters.publishPlanResults }}
       tfVarsFile: "$(System.DefaultWorkingDirectory)/$(buildRepoSuffix)/environments/${{ parameters.stack }}/${{ parameters.environment }}.tfvars"
       initCommandOptions: >
         -var subscription_id=${{ parameters.terraformSubscriptionID }}
-        -backend-config resource_group_name=${{ parameters.backendAzureRmResourceGroupName }}
       planCommandOptions: "-var subscription_id=${{ parameters.terraformSubscriptionID }} -var control_vault=$(controlKeyVault) -var project=$(project) ${{ parameters.targetCommand }}"
 
   - ${{ if eq(parameters.setClusterNumbersEnvVar, true) }}:
@@ -34,13 +38,13 @@ steps:
           Write-Host "##vso[task.setvariable variable=tfVersion]$tfVersion"
         displayName: Set terraform version env variable
 
-      - task: TerraformCLI@2
+      - task: TerraformTask@5
         displayName: Terraform output
         inputs:
           command: output
           terraformVersion: $(tfVersion)
           workingDirectory: $(System.DefaultWorkingDirectory)/$(buildRepoSuffix)/components/${{ parameters.stack }}
-          environmentServiceName: ${{ parameters.serviceConnection }}
+          environmentServiceNameAzureRM: ${{ parameters.serviceConnection }}
 
       - script: |
           echo "Setting clusterNumbers variable to $clusters"

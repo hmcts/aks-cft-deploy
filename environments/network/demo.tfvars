@@ -20,6 +20,52 @@ additional_subnets = [
   {
     name           = "infra-appgws"
     address_prefix = "10.50.98.0/25"
+  },
+  {
+    name                  = "crime-idam"
+    address_prefix        = "10.50.108.0/24"
+    associate_route_table = true
+    delegations = {
+      postgres_flexible = {
+        service_name = "Microsoft.DBforPostgreSQL/flexibleServers"
+        actions      = ["Microsoft.Network/virtualNetworks/subnets/join/action"]
+      }
+    }
+    nsg_rules = [
+      {
+        name                       = "deny-all-inbound"
+        priority                   = 4096
+        direction                  = "Inbound"
+        access                     = "Deny"
+        protocol                   = "*"
+        source_port_range          = "*"
+        destination_port_range     = "*"
+        source_address_prefix      = "*"
+        destination_address_prefix = "*"
+      },
+      {
+        name                       = "allow-palo-inbound"
+        priority                   = 100
+        direction                  = "Inbound"
+        access                     = "Allow"
+        protocol                   = "*"
+        source_port_range          = "*"
+        destination_port_range     = "*"
+        source_address_prefix      = "10.11.72.36/32"
+        destination_address_prefix = "*"
+      },
+      {
+        name                       = "allow-crime-idam-vnet-inbound"
+        priority                   = 200
+        direction                  = "Inbound"
+        access                     = "Allow"
+        protocol                   = "*"
+        source_port_range          = "*"
+        destination_port_range     = "*"
+        source_address_prefix      = "10.15.0.0/16"
+        destination_address_prefix = "*"
+      },
+    ]
   }
 ]
 
@@ -88,6 +134,12 @@ additional_routes_application_gateway = [
   {
     name                   = "dynatrace-nonprod-vnet"
     address_prefix         = "10.10.80.0/24"
+    next_hop_type          = "VirtualAppliance"
+    next_hop_in_ip_address = "10.11.72.36"
+  },
+  {
+    name                   = "sps-platform-networking-vnet-demo"
+    address_prefix         = "10.180.16.0/22"
     next_hop_type          = "VirtualAppliance"
     next_hop_in_ip_address = "10.11.72.36"
   }
