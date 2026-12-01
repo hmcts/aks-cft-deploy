@@ -2,17 +2,34 @@ trigger:
   branches:
     include:
       - main
+  paths:
+    include:
+      - azure-pipelines.yml
+      - pipeline-steps/**
+      - pipeline-scripts/**
+      - ci/**
+      - scripts/**
+      - bootstrap/**
+      - components/**
+      - environments/**
 
 pr:
   branches:
     include:
       - refs/heads/main
+  paths:
+    include:
+      - azure-pipelines.yml
+      - pipeline-steps/**
+      - bootstrap/**
+      - components/**
+      - environments/**
 
 resources:
   repositories:
     - repository: cnp-azuredevops-libraries
       type: github
-      ref: master
+      ref: refs/heads/DTSPO-34417-update-oidc-checker-connection
       name: hmcts/cnp-azuredevops-libraries
       endpoint: "hmcts"
     - repository: cnp-flux-config
@@ -46,59 +63,67 @@ parameters:
     values:
       - "UK South"
 
+  - name: agentPoolType
+    displayName: Agent Type
+    type: string
+    default: hosted
+    values:
+      - hosted
+      - self-hosted
+
   - name: environment_components
     type: object
     default:
       - env: "sbox"
-        serviceConnection: "DCD-CFTAPPS-SBOX"
+        serviceConnection: "DCD-CFTAPPS-SBOX-WIF"
         backendAzureRmResourceGroupName: "azure-control-sbox-rg"
         aksKeyVault: "dcdcftappssboxkv"
         terraformSubscriptionID: "b72ab7b7-723f-4b18-b6f6-03b0f2c6a1bb"
       - env: "preview"
         dependsOn: "sbox"
-        serviceConnection: "DCD-CFTAPPS-DEV"
+        serviceConnection: "DCD-CFTAPPS-DEV-WIF"
         backendAzureRmResourceGroupName: "azure-control-dev-rg"
         aksKeyVault: "dcdcftappsdevkv"
         terraformSubscriptionID: "8b6ea922-0862-443e-af15-6056e1c9b9a4"
       - env: "demo"
         dependsOn: "sbox"
-        serviceConnection: "DCD-CFTAPPS-DEMO"
+        serviceConnection: "DCD-CFTAPPS-DEMO-WIF"
         backendAzureRmResourceGroupName: "azure-control-demo-rg"
         aksKeyVault: "dcdcftappsdemokv"
         terraformSubscriptionID: "d025fece-ce99-4df2-b7a9-b649d3ff2060"
       - env: "ithc"
         dependsOn: "sbox"
-        serviceConnection: "DCD-CFTAPPS-ITHC"
+        serviceConnection: "DCD-CFTAPPS-ITHC-WIF"
         backendAzureRmResourceGroupName: "azure-control-ithc-rg"
         aksKeyVault: "dcdcftappsithckv"
         terraformSubscriptionID: "62864d44-5da9-4ae9-89e7-0cf33942fa09"
       - env: "ptlsbox"
         dependsOn: "sbox"
-        serviceConnection: "DTS-CFTSBOX-INTSVC"
+        serviceConnection: "DTS-CFTSBOX-INTSVC-WIF"
         backendAzureRmResourceGroupName: "azure-control-ptlsbox-rg"
         aksKeyVault: "dtscftptlsbox"
         terraformSubscriptionID: "1497c3d7-ab6d-4bb7-8a10-b51d03189ee3"
       - env: "perftest"
         dependsOn: "sbox"
-        serviceConnection: "DCD-CFTAPPS-TEST"
+        serviceConnection: "DCD-CFTAPPS-TEST-WIF"
         backendAzureRmResourceGroupName: "azure-control-test-rg"
         aksKeyVault: "dcdcftappstestkv"
         terraformSubscriptionID: "8a07fdcd-6abd-48b3-ad88-ff737a4b9e3c"
       - env: "aat"
         dependsOn: "sbox"
-        serviceConnection: "DCD-CFTAPPS-STG"
+        serviceConnection: "DCD-CFTAPPS-STG-WIF"
         backendAzureRmResourceGroupName: "azure-control-stg-rg"
         aksKeyVault: "dcdcftappsstgkv"
         terraformSubscriptionID: "96c274ce-846d-4e48-89a7-d528432298a7"
       - env: "ptl"
         dependsOn: "ptlsbox"
-        serviceConnection: "DTS-CFTPTL-INTSVC"
+        serviceConnection: "DTS-CFTPTL-INTSVC-WIF"
         backendAzureRmResourceGroupName: "azure-control-ptl-rg"
         aksKeyVault: "dtscftptl"
         terraformSubscriptionID: "1baf5470-1c3e-40d3-a6f7-74bfbce4b348"
       - env: "prod"
         dependsOn: "aat"
-        serviceConnection: "DCD-CFTAPPS-PROD"
+        serviceConnection: "DCD-CFTAPPS-PROD-WIF"
         backendAzureRmResourceGroupName: "azure-control-prod-rg"
         aksKeyVault: "dcdcftappsprodkv"
         terraformSubscriptionID: "8cbc6f36-7c56-4963-9d36-739db5d00b27"
@@ -108,12 +133,12 @@ variables:
     value: cft
   - name: timeoutInMinutes
     value: "60"
-  - name: agentPool
+  - name: hostedVmImage
     value: ubuntu-latest
+  - name: selfHostedAgentPool
+    value: hmcts-cftptl-agent-pool
   - name: tfInitSub
     value: "04d27a32-7a07-48b3-95b8-3c8691e1a263"
-  - name: isMain
-    value: $[eq(variables['Build.SourceBranch'], 'refs/heads/main')]
   - name: product
     value: cft-platform
   - name: action
@@ -121,7 +146,7 @@ variables:
   - template: vars/input-variables.yaml@cnp-azuredevops-libraries
   - name: finalAction
     ${{ if and(in(variables['Build.SourceBranch'], 'refs/heads/main', 'refs/heads/master'), in(variables['Build.Reason'], 'BatchedCI', 'IndividualCI', 'PullRequest', 'Schedule'))  }}:
-      value: 'apply'
+      value: "apply"
     ${{ else }}:
       value: ${{ parameters.action }}
   - name: publishPlanResults
@@ -132,32 +157,56 @@ name: "AKS-CFT-Deploy - $(finalAction)"
 stages:
   - stage: PreCheck
     displayName: PreChecks
+    pool:
+      ${{ if eq(parameters.agentPoolType, 'hosted') }}:
+        vmImage: $(hostedVmImage)
+      ${{ else }}:
+        name: $(selfHostedAgentPool)
     jobs:
       - job: PreChecks
         steps:
+          - checkout: self
+            persistCredentials: true
+            fetchDepth: 0
+
+          - ${{ if eq(variables['Build.Reason'], 'PullRequest') }}:
+              - checkout: cnp-azuredevops-libraries
+              - task: ShellScript@2
+                name: detect_pr_envs
+                displayName: Detect PR target environments
+                inputs:
+                  scriptPath: '$(Build.SourcesDirectory)/cnp-azuredevops-libraries/scripts/detect-pr-envs.sh'
+
           - template: steps/terraform-precheck.yaml@cnp-azuredevops-libraries
             parameters:
               keyvaultName: infra-vault-nonprod
               keyvaultSecret: "azure-devops-sp-token"
-              serviceConnection: azurerm-sandbox
+              serviceConnection: DCD-CFT-Sandbox-WIF
+              kvConnectedServiceName: DCD-CFT-Sandbox-WIF
               projectName: ${{ variables.project }}
               environment: sbox
+
   - ${{ each component in parameters.environment_components }}:
       - stage: "CheckingClusters_${{ component.env }}"
         displayName: "Checking Clusters for ${{ component.env }}"
+        pool:
+          ${{ if eq(parameters.agentPoolType, 'hosted') }}:
+            vmImage: $(hostedVmImage)
+          ${{ else }}:
+            name: $(selfHostedAgentPool)
+        condition: and(succeeded(), or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')))
         dependsOn:
-          - ? ${{ if and(ne(component.env, 'sbox'), eq(parameters.action, 'apply')) }}
-            : - Network_${{ component.dependsOn }}
+          - PreCheck
+          - ${{ if and(ne(component.env, 'sbox'), eq(parameters.action, 'apply')) }}:
+              - Network_${{ component.dependsOn }}
               - Managed_Identity_${{ component.dependsOn }}
               - Aks_${{ component.dependsOn }}
               - BootStrapClusters_${{ component.dependsOn }}
               - PipelineTests_${{ component.dependsOn }}
-          - ? ${{ if and(ne(component.env, 'sbox'), ne(parameters.action, 'apply')) }}
-            : - Network_${{ component.dependsOn }}
+          - ${{ if and(ne(component.env, 'sbox'), ne(parameters.action, 'apply')) }}:
+              - Network_${{ component.dependsOn }}
               - Managed_Identity_${{ component.dependsOn }}
               - Aks_${{ component.dependsOn }}
-          - ${{ else }}:
-              - Precheck
         jobs:
           - job: CheckingClusters
             steps:
@@ -172,7 +221,12 @@ stages:
 
       - stage: Genesis_${{ component.env }}
         displayName: "${{ upper(component.env) }}: Genesis"
-        condition: and(ne('${{ parameters.Action }}', 'Destroy'), succeeded())
+        pool:
+          ${{ if eq(parameters.agentPoolType, 'hosted') }}:
+            vmImage: $(hostedVmImage)
+          ${{ else }}:
+            name: $(selfHostedAgentPool)
+        condition: and(ne('${{ parameters.action }}', 'Destroy'), succeeded(), or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')))
         dependsOn:
           - CheckingClusters_${{ component.env }}
         jobs:
@@ -185,18 +239,24 @@ stages:
                   component: "genesis"
                   location: ${{ parameters.location }}
                   serviceConnection: ${{ component.serviceConnection }}
+                  backendResourceGroupName: ${{ component.backendAzureRmResourceGroupName }}
                   terraformInitSubscription: ${{ variables.tfInitSub }}
                   product: ${{ variables.product }}
                   publishPlanResults: ${{ variables.publishPlanResults }}
                   tfVarsFile: NULL
-                  initCommandOptions: >
+                  initCommandOptions: >-
                     -var subscription_id=${{ component.terraformSubscriptionID }}
-                    -backend-config resource_group_name=${{ component.backendAzureRmResourceGroupName }}
-                  planCommandOptions: >
+                  planCommandOptions: >-
                     -var subscription_id=${{ component.terraformSubscriptionID }}
 
       - stage: "Network_${{ component.env }}"
         displayName: "${{ upper(component.env) }}: Network"
+        pool:
+          ${{ if eq(parameters.agentPoolType, 'hosted') }}:
+            vmImage: $(hostedVmImage)
+          ${{ else }}:
+            name: $(selfHostedAgentPool)
+        condition: and(succeeded(), or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')))
         dependsOn:
           - Genesis_${{ component.env }}
         jobs:
@@ -210,14 +270,14 @@ stages:
                   component: "network-rg"
                   location: ${{ parameters.location }}
                   serviceConnection: ${{ component.serviceConnection }}
+                  backendResourceGroupName: ${{ component.backendAzureRmResourceGroupName }}
                   terraformInitSubscription: ${{ variables.tfInitSub }}
                   product: ${{ variables.product }}
                   publishPlanResults: ${{ variables.publishPlanResults }}
                   tfVarsFile: "$(System.DefaultWorkingDirectory)/$(buildRepoSuffix)/environments/network-rg/${{ component.env }}.tfvars"
-                  initCommandOptions: >
+                  initCommandOptions: >-
                     -var subscription_id=${{ component.terraformSubscriptionID }}
-                    -backend-config resource_group_name=${{ component.backendAzureRmResourceGroupName }}
-                  planCommandOptions: >
+                  planCommandOptions: >-
                     -var subscription_id=${{ component.terraformSubscriptionID }}
                     -var control_vault=$(controlKeyVault)
                     -var project=$(project)
@@ -240,22 +300,28 @@ stages:
                   environment: ${{ component.env }}
                   component: "network"
                   location: ${{ parameters.location }}
-                  serviceConnection: OPS-APPROVAL-GATE-MGMT-ENVS
+                  serviceConnection: DTS-MGMT-WIF
+                  backendResourceGroupName: ${{ component.backendAzureRmResourceGroupName }}
+                  backendStorageAccountName: $(STORAGE_ACCOUNT)
                   terraformInitSubscription: ${{ variables.tfInitSub }}
                   product: ${{ variables.product }}
                   publishPlanResults: ${{ variables.publishPlanResults }}
                   tfVarsFile: "$(System.DefaultWorkingDirectory)/$(buildRepoSuffix)/environments/network/${{ component.env }}.tfvars"
-                  initCommandOptions: >
+                  initCommandOptions: >-
                     -var subscription_id=${{ component.terraformSubscriptionID }}
-                    -backend-config resource_group_name=${{ component.backendAzureRmResourceGroupName }}
-                    -backend-config storage_account_name=$(STORAGE_ACCOUNT)
-                  planCommandOptions: >
+                  planCommandOptions: >-
                     -var subscription_id=${{ component.terraformSubscriptionID }}
                     -var control_vault=$(KEY_VAULT)
                     -var project=$(project)
 
       - stage: Managed_Identity_${{ component.env }}
         displayName: "${{ upper(component.env) }}: Managed_Identity"
+        pool:
+          ${{ if eq(parameters.agentPoolType, 'hosted') }}:
+            vmImage: $(hostedVmImage)
+          ${{ else }}:
+            name: $(selfHostedAgentPool)
+        condition: and(succeeded(), or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')))
         dependsOn:
           - Network_${{ component.env }}
         jobs:
@@ -268,36 +334,45 @@ stages:
                   component: managed-identity
                   location: ${{ parameters.location }}
                   serviceConnection: ${{ component.serviceConnection }}
+                  backendResourceGroupName: ${{ component.backendAzureRmResourceGroupName }}
                   terraformInitSubscription: ${{ variables.tfInitSub }}
                   product: ${{ variables.product }}
                   publishPlanResults: ${{ variables.publishPlanResults }}
                   tfVarsFile: "$(System.DefaultWorkingDirectory)/$(buildRepoSuffix)/environments/managed-identity/${{ component.env }}.tfvars"
-                  initCommandOptions: >
+                  initCommandOptions: >-
                     -var subscription_id=${{ component.terraformSubscriptionID }}
-                    -backend-config resource_group_name=${{ component.backendAzureRmResourceGroupName }}
-                  planCommandOptions: >
+                  planCommandOptions: >-
                     -var subscription_id=${{ component.terraformSubscriptionID }}
                     -var control_vault=$(controlKeyVault)
                     -var project=$(project)
 
       - stage: Aks_${{ component.env }}
         displayName: "${{ upper(component.env) }}: AKS clusters"
-        pool: hmcts-cftptl-agent-pool
+        pool:
+          ${{ if eq(parameters.agentPoolType, 'hosted') }}:
+            vmImage: $(hostedVmImage)
+          ${{ else }}:
+            name: $(selfHostedAgentPool)
         dependsOn:
           - Managed_Identity_${{ component.env }}
         condition: |
-          or (
-            and(
-              in(variables['Build.Reason'], 'Manual', 'PullRequest'),
-              in('${{ parameters.cluster }}', '00', '01'),
-              eq(dependencies.CheckingClusters_${{ component.env }}.outputs['CheckingClusters.check_clusters.cluster_deploy'], '${{ parameters.cluster }}')
-            ),
-            and(
-              in(variables['Build.Reason'], 'Manual', 'PullRequest'),
-              eq('${{ parameters.cluster }}', 'All')
-            ),
-            and(succeeded(), in(variables['Build.Reason'], 'PullRequest', 'Manual')),
-            and(succeeded(), eq(variables['isMain'], true), eq(variables['isAutoTriggered'], true))
+          and(
+            or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')),
+            or (
+              and(
+                succeeded(),
+                in(variables['Build.Reason'], 'Manual', 'PullRequest'),
+                in('${{ parameters.cluster }}', '00', '01'),
+                eq(dependencies.CheckingClusters_${{ component.env }}.outputs['CheckingClusters.check_clusters.cluster_deploy'], '${{ parameters.cluster }}')
+              ),
+              and(
+                succeeded(),
+                in(variables['Build.Reason'], 'Manual', 'PullRequest'),
+                eq('${{ parameters.cluster }}', 'All')
+              ),
+              and(succeeded(), in(variables['Build.Reason'], 'PullRequest', 'Manual')),
+              and(succeeded(), eq(variables['isMain'], true), eq(variables['isAutoTriggered'], true))
+            )
           )
         jobs:
           - job: DeployInfrastructure
@@ -312,14 +387,17 @@ stages:
                   publishPlanResults: ${{ variables.publishPlanResults }}
                   tfInitSub: ${{ variables.tfInitSub }}
                   serviceConnection: ${{ component.serviceConnection }}
+                  fallbackGenerateIdToken: true
                   action: ${{ parameters.action }}
                   terraformSubscriptionID: ${{ component.terraformSubscriptionID }}
                   backendAzureRmResourceGroupName: ${{ component.backendAzureRmResourceGroupName }}
                   setClusterNumbersEnvVar: true
                   ${{ if ne(parameters['cluster'], 'All') }}:
-                    targetCommand: >
+                    targetCommand: >-
                       -target azurerm_resource_group.kubernetes_resource_group["\"${{parameters.cluster}}\""]
                       -target module.kubernetes["\"${{parameters.cluster}}\""]
+                      -target azurerm_role_assignment.jenkins_environment_mi_aks_admin["\"${{parameters.cluster}}\""]
+                      -target azurerm_role_assignment.jenkins_environment_mi_network_contributor
 
           - job: DeployInfrastructuremis
             dependsOn: DeployInfrastructure
@@ -337,7 +415,7 @@ stages:
                   terraformSubscriptionID: ${{ component.terraformSubscriptionID }}
                   backendAzureRmResourceGroupName: ${{ component.backendAzureRmResourceGroupName }}
                   ${{ if ne(parameters['cluster'], 'All') }}:
-                    targetCommand: >
+                    targetCommand: >-
                       -target azurerm_role_assignment.uami_cft_rg_identity_operator["\"${{parameters.cluster}}\""]
                       -target azurerm_role_assignment.preview_externaldns_read_rg["\"${{parameters.cluster}}\""]
                       -target azurerm_role_assignment.preview_externaldns_dns_zone_contributor["\"${{parameters.cluster}}\""]
@@ -346,22 +424,37 @@ stages:
 
       - stage: BootStrapClusters_${{ component.env }}
         displayName: "${{ upper(component.env) }}: BootStrap Clusters"
+        pool:
+          ${{ if eq(parameters.agentPoolType, 'hosted') }}:
+            vmImage: $(hostedVmImage)
+          ${{ else }}:
+            name: $(selfHostedAgentPool)
         dependsOn:
           - Aks_${{ component.env }}
+        condition: and(succeeded(), eq(variables['finalAction'], 'apply'))
         variables:
           clusters: ${{ parameters.cluster }}
-        condition: |
-          or(
-            and(succeeded(), eq('${{ parameters.action }}', 'apply')),
-            and(succeeded(), eq(variables['isMain'], true), eq(variables['isAutoTriggered'], true))
-          )
         jobs:
+          - job: UpdateOidcIssuerUrl
+            steps:
+              - checkout: self
+              - checkout: cnp-flux-config
+              - checkout: cnp-azuredevops-libraries
+              - template: steps/update-oidc-issuer-url.yaml@cnp-azuredevops-libraries
+                parameters:
+                  serviceConnection: ${{ component.serviceConnection }}
+                  keyvaultServiceConnection: DTS-CFTPTL-INTSVC-WIF
+                  kvConnectedServiceName: DCD-CFT-Sandbox-WIF
+                  environment: ${{ component.env }}
+                  cluster: ${{ parameters.cluster }}
+                  fluxConfigRepo: cnp-flux-config
           - job: BootStrap
             steps:
+              - checkout: self
+              - checkout: cnp-azuredevops-libraries
               - template: pipeline-steps/bootstrap.yaml
                 parameters:
                   environment: ${{ component.env }}
-                  cluster: ${{ parameters.cluster }}
                   project: $(project)
                   serviceConnection: ${{ component.serviceConnection }}
                   aksKeyVault: ${{ component.aksKeyVault }}
@@ -369,17 +462,16 @@ stages:
 
       - stage: PipelineTests_${{ component.env }}
         displayName: "${{ upper(component.env) }}: PipelineTests"
+        pool:
+          ${{ if eq(parameters.agentPoolType, 'hosted') }}:
+            vmImage: $(hostedVmImage)
+          ${{ else }}:
+            name: $(selfHostedAgentPool)
         dependsOn:
           - BootStrapClusters_${{ component.env }}
-        condition: |
-          or(
-            and(succeeded(), eq('${{ parameters.action }}', 'apply')),
-            and(succeeded(), eq(variables['isMain'], true), eq(variables['isAutoTriggered'], true))
-          )
+        condition: and(succeeded(), eq(variables['finalAction'], 'apply'))
         jobs:
           - job: PipelineTests
-            pool:
-              vmImage: ${{ variables.agentPool }}
             timeoutInMinutes: ${{ variables.timeoutInMinutes }}
             steps:
               - template: steps/pipeline-tests-jest.yaml@cnp-azuredevops-libraries
@@ -392,13 +484,18 @@ stages:
 
   - stage: Analyse_plans
     displayName: "Analyse terraform plan"
-    condition: and(eq('${{ parameters.Action }}', 'Plan'), succeededOrFailed())
+    pool:
+      ${{ if eq(parameters.agentPoolType, 'hosted') }}:
+        vmImage: $(hostedVmImage)
+      ${{ else }}:
+        name: $(selfHostedAgentPool)
+    condition: and(eq('${{ parameters.action }}', 'plan'), not(canceled()))
     dependsOn:
       - ${{ each component in parameters.environment_components }}:
-        - Aks_${{ component.env }}
+          - Aks_${{ component.env }}
     jobs:
       - job: AnalysePlans
         steps:
           - template: steps/terraform-plan-analyse.yaml@cnp-azuredevops-libraries
             parameters:
-              serviceConnection: DTS-CFTPTL-INTSVC
+              serviceConnection: DTS-CFTPTL-INTSVC-WIF
