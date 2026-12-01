@@ -5,12 +5,14 @@ aks_name=`yq ".environments.$environment.aks_name" ./updatecli/values.github-act
 aks_resource_group=`yq ".environments.$environment.aks_resource_group" ./updatecli/values.github-action.yaml`
 aks_subscription=`yq ".environments.$environment.aks_subscription" ./updatecli/values.github-action.yaml`
 
-# get kubelogin
-if ! kubelogin --version  &> /dev/null
+kubelogin_version="v0.2.22"
+if ! kubelogin --version 2>/dev/null | grep -Fq "$kubelogin_version"
 then
-    wget -q https://github.com/Azure/kubelogin/releases/download/v0.0.9/kubelogin-linux-amd64.zip
-    unzip kubelogin-linux-amd64.zip &> /dev/null
-    sudo mv bin/linux_amd64/kubelogin /usr/bin
+    kubelogin_dir=$(mktemp -d) || exit 1
+    trap 'rm -rf "$kubelogin_dir"' EXIT
+    wget -q -O "$kubelogin_dir/kubelogin.zip" "https://github.com/Azure/kubelogin/releases/download/${kubelogin_version}/kubelogin-linux-amd64.zip" || exit 1
+    unzip -q "$kubelogin_dir/kubelogin.zip" -d "$kubelogin_dir" || exit 1
+    export PATH="$kubelogin_dir/bin/linux_amd64:$PATH"
 fi
 
 az account set -s "${aks_subscription}"
@@ -20,7 +22,7 @@ az aks get-credentials \
     --name "${aks_name}"
 
 # Must run every iteration (not just on first install) since each loop pass fetches a different cluster's kubeconfig
-kubelogin convert-kubeconfig -l azurecli
+kubelogin convert-kubeconfig -l azurecli || exit 1
 
 current_version=$(az aks show  --resource-group "${aks_resource_group}" --name "${aks_name}" | grep 'currentKubernetesVersion' | grep -Eo '[0-9].[0-9][0-9]')
 aks_version=$(echo "$current_version + 0.01" | bc)
