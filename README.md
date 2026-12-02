@@ -2,6 +2,13 @@
 
 Terraform code to deploy CFT AKS Cluster and underlying infrastructure.
 
+## AKS upgrades
+
+Follow the [AKS upgrade runbook](https://hmcts.github.io/ops-runbooks/aks/upgrading-aks-clusters.html).
+Run Pluto checks locally before upgrading clusters through Azure Portal. After each upgrade completes, raise a PR to make the code match, then run the environment deployment pipeline to reconcile Terraform state.
+
+Updatecli and Pluto no longer run as GitHub Actions workflows in this repository. The files under `updatecli/` are retained for reference and are not invoked by CI.
+
 ## Pipeline trigger and manual validation rules
 
 PR auto-runs are intentionally path-filtered to reduce noise and cost. Only changes under the paths configured in pipeline trigger rules will auto-start a PR pipeline.
