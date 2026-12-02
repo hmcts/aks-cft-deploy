@@ -26,7 +26,7 @@ data "azuread_service_principal" "aks_auto_shutdown" {
 
 module "kubernetes" {
   for_each = var.clusters
-  source   = "git::https://github.com/hmcts/aks-module-kubernetes.git?ref=4.x"
+  source   = "git::https://github.com/hmcts/aks-module-kubernetes.git?ref=master"
 
   control_resource_group = "azure-control-${local.control_resource_environment}-rg"
   environment            = var.env
@@ -74,7 +74,7 @@ module "kubernetes" {
 
   enable_user_system_nodepool_split = each.value.enable_user_system_nodepool_split
 
-  additional_node_pools = contains(["ptlsbox" , "ptl"], var.env) ? [
+  additional_node_pools = concat([
     {
       name                = "linux"
       vm_size             = lookup(each.value.linux_node_pool, "vm_size", "Standard_DS3_v2")
@@ -86,7 +86,8 @@ module "kubernetes" {
       node_taints         = []
       enable_auto_scaling = true
       mode                = "User"
-    },
+    }
+    ], contains(["ptlsbox", "ptl"], var.env) ? [
     {
       name                = "msnode"
       vm_size             = each.value.windows_node_pool.vm_size
@@ -95,10 +96,12 @@ module "kubernetes" {
       max_pods            = each.value.windows_node_pool.max_pods
       os_type             = "Windows"
       os_sku              = each.value.windows_node_pool.os_sku
+      fips_enabled        = each.value.windows_node_pool.fips_enabled
       node_taints         = ["kubernetes.io/os=windows:NoSchedule"]
       enable_auto_scaling = true
       mode                = "User"
-    },
+    }
+    ] : [], [
     {
       name                = "cronjob"
       vm_size             = "Standard_D4ds_v5"
@@ -111,32 +114,7 @@ module "kubernetes" {
       enable_auto_scaling = true
       mode                = "User"
     }
-    ] : [
-    {
-      name                = "linux"
-      vm_size             = lookup(each.value.linux_node_pool, "vm_size", "Standard_DS3_v2")
-      min_count           = lookup(each.value.linux_node_pool, "min_nodes", 2)
-      max_count           = lookup(each.value.linux_node_pool, "max_nodes", 4)
-      max_pods            = lookup(each.value.linux_node_pool, "max_pods", 30)
-      os_type             = "Linux"
-      os_sku              = null
-      node_taints         = []
-      enable_auto_scaling = true
-      mode                = "User"
-    },
-    {
-      name                = "cronjob"
-      vm_size             = "Standard_D4ds_v5"
-      min_count           = 0
-      max_count           = 10
-      max_pods            = 30
-      os_type             = "Linux"
-      os_sku              = null
-      node_taints         = ["dedicated=jobs:NoSchedule"]
-      enable_auto_scaling = true
-      mode                = "User"
-    }
-  ]
+  ])
 
   project_acr_enabled = each.value.project_acr_enabled
   availability_zones  = each.value.availability_zones
