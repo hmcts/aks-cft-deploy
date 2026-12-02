@@ -2,6 +2,41 @@
 
 Terraform code to deploy CFT AKS Cluster and underlying infrastructure.
 
+## Post-deployment smoke tests
+
+After bootstrap, the apply pipeline runs `scripts/pipeline-smoke-test.sh` against the environment's plum endpoint. It checks that:
+
+- HTTP `/` returns `301` with a `Location` header pointing to the same host over HTTPS.
+- HTTPS `/health` returns a 2xx response with JSON `"status": "UP"`.
+- HTTPS `/` returns `200`.
+
+The HTTPS checks follow redirects. Each request has a 30-second timeout. The script runs all three checks, returns a non-zero exit code if any fail, and writes JUnit results. The pipeline publishes those results. A failure prevents dependent stages from proceeding.
+
+These are endpoint checks. They do not verify the health of every cluster component.
+
+### Run the tests locally
+
+The scripts require Bash and `jq`. The live smoke test also requires `curl`.
+
+Run the regression tests from the repository root:
+
+```bash
+bash scripts/tests/pipeline-smoke-test.test.sh
+```
+
+These tests supply fixture values for `APP_NAME`, `TEST_URL` and `JUNIT_OUTPUT_PATH`. They use a stub for `curl`, so they do not contact an endpoint. They check successful responses, incorrect redirects and status codes, invalid health responses, a connection failure, and missing inputs. The pipeline also runs them during PR prechecks.
+
+To check the live CFT sandbox endpoint, run:
+
+```bash
+REPORT="$(mktemp "${TMPDIR:-/tmp}/cft-smoke.XXXXXX")"
+APP_NAME=plum TEST_URL=plum.sandbox.platform.hmcts.net \
+  JUNIT_OUTPUT_PATH="$REPORT" bash scripts/pipeline-smoke-test.sh
+echo "JUnit report: $REPORT"
+```
+
+Set `TEST_URL` to a different host without a scheme or trailing slash to test another environment. The command makes HTTP requests; it does not change Azure resources. It does not validate the Azure pipeline configuration.
+
 ## Pipeline trigger and manual validation rules
 
 PR auto-runs are intentionally path-filtered to reduce noise and cost. Only changes under the paths configured in pipeline trigger rules will auto-start a PR pipeline.
