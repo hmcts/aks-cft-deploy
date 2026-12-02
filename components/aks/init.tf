@@ -7,7 +7,7 @@ terraform {
   required_providers {
     azurerm = {
       source                = "hashicorp/azurerm"
-      version               = "4.18.0"
+      version               = "5.15.0"
       configuration_aliases = [azurerm.hmcts-control]
     }
   }
@@ -17,8 +17,8 @@ variable "subscription_id" {}
 
 provider "azurerm" {
   features {}
-  subscription_id            = var.subscription_id
-  skip_provider_registration = "true"
+  subscription_id                 = var.subscription_id
+  resource_provider_registrations = "none"
 }
 
 locals {
@@ -67,36 +67,36 @@ locals {
 }
 
 provider "azurerm" {
-  subscription_id            = local.mi_cft[var.env].subscription
-  skip_provider_registration = "true"
+  subscription_id                 = local.mi_cft[var.env].subscription
+  resource_provider_registrations = "none"
   features {}
   alias = "acr"
 }
 
 provider "azurerm" {
-  subscription_id            = local.acr["global"].subscription
-  skip_provider_registration = "true"
+  subscription_id                 = local.acr["global"].subscription
+  resource_provider_registrations = "none"
   features {}
   alias = "global_acr"
 }
 
 provider "azurerm" {
-  alias                      = "hmcts-control"
-  skip_provider_registration = "true"
+  alias                           = "hmcts-control"
+  resource_provider_registrations = "none"
   features {}
   subscription_id = "04d27a32-7a07-48b3-95b8-3c8691e1a263"
 }
 
 provider "azurerm" {
-  alias                      = "preview1aat"
-  skip_provider_registration = "true"
+  alias                           = "preview1aat"
+  resource_provider_registrations = "none"
   features {}
   subscription_id = "96c274ce-846d-4e48-89a7-d528432298a7"
 }
 
 provider "azurerm" {
-  alias                      = "preview2aat"
-  skip_provider_registration = "true"
+  alias                           = "preview2aat"
+  resource_provider_registrations = "none"
   features {}
   subscription_id = "1c4f0704-a29e-403d-b719-b90c34ef14c9"
 }

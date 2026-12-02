@@ -94,11 +94,12 @@ variable "clusters" {
     })
 
     windows_node_pool = optional(object({
-      vm_size   = optional(string, "Standard_D4ds_v5")
-      min_nodes = optional(number, 0)
-      max_nodes = optional(number, 10)
-      max_pods  = optional(number, 30)
-      os_sku    = optional(string, "Windows2022")
+      vm_size      = optional(string, "Standard_D4ds_v5")
+      min_nodes    = optional(number, 0)
+      max_nodes    = optional(number, 10)
+      max_pods     = optional(number, 30)
+      os_sku       = optional(string, "Windows2022")
+      fips_enabled = optional(bool, false)
       }), {
       vm_size   = "Standard_D4ds_v5"
       min_nodes = 0
