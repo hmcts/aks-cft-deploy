@@ -177,6 +177,10 @@ stages:
                 displayName: Test pipeline smoke checks
                 inputs:
                   filePath: '$(Build.SourcesDirectory)/aks-cft-deploy/scripts/tests/pipeline-smoke-test.test.sh'
+              - task: Bash@3
+                displayName: Test merge environment selection
+                inputs:
+                  filePath: '$(Build.SourcesDirectory)/aks-cft-deploy/scripts/tests/detect-merge-envs.test.sh'
               - task: ShellScript@2
                 name: detect_pr_envs
                 displayName: Detect PR target environments
@@ -192,6 +196,31 @@ stages:
               projectName: ${{ variables.project }}
               environment: sbox
 
+          - ${{ if and(eq(variables['Build.SourceBranch'], 'refs/heads/main'), in(variables['Build.Reason'], 'IndividualCI', 'BatchedCI')) }}:
+              - ${{ if eq(variables['Build.Reason'], 'IndividualCI') }}:
+                  - task: AzureKeyVault@2
+                    displayName: Get GitHub API token for merge scope
+                    continueOnError: true
+                    inputs:
+                      ConnectedServiceName: DCD-CFT-Sandbox-WIF
+                      keyVaultName: infra-vault-nonprod
+                      secretsFilter: github-api-token
+                      runAsPreJob: false
+              - task: Bash@3
+                name: detect_merge_envs
+                displayName: Detect merge target environments
+                inputs:
+                  targetType: inline
+                  script: |
+                    cd "$(Build.SourcesDirectory)/aks-cft-deploy"
+                    bash scripts/detect-merge-envs.sh
+                env:
+                  GITHUB_TOKEN: $(github-api-token)
+                  ${{ each component in parameters.environment_components }}:
+                    SELECTABLE_${{ component.env }}: 'true'
+                    ${{ if ne(component.env, 'sbox') }}:
+                      PARENT_${{ component.env }}: ${{ component.dependsOn }}
+
   - ${{ each component in parameters.environment_components }}:
       - stage: "CheckingClusters_${{ component.env }}"
         displayName: "Checking Clusters for ${{ component.env }}"
@@ -200,7 +229,39 @@ stages:
             vmImage: $(hostedVmImage)
           ${{ else }}:
             name: $(selfHostedAgentPool)
-        condition: and(succeeded(), or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')))
+        ${{ if eq(component.env, 'sbox') }}:
+          condition: |
+            and(succeeded(),
+              or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')),
+              or(ne(variables['Build.Reason'], 'IndividualCI'), ne(variables['Build.SourceBranch'], 'refs/heads/main'), ne(dependencies.PreCheck.outputs['PreChecks.detect_merge_envs.mergeRunAllEnvs'], 'false'), contains(dependencies.PreCheck.outputs['PreChecks.detect_merge_envs.mergeTargetEnvs'], ',${{ component.env }},')))
+        ${{ else }}:
+          condition: |
+            and(
+              or(succeeded(),
+                and(not(canceled()), eq(variables['Build.Reason'], 'IndividualCI'),
+                  eq(dependencies.PreCheck.outputs['PreChecks.detect_merge_envs.mergeRunAllEnvs'], 'false'),
+                  in(dependencies.PreCheck.result, 'Succeeded', 'SucceededWithIssues'),
+                  in(dependencies.Network_${{ component.dependsOn }}.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                  in(dependencies.Managed_Identity_${{ component.dependsOn }}.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                  in(dependencies.Aks_${{ component.dependsOn }}.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                  in(dependencies.Network_sbox.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                  in(dependencies.Managed_Identity_sbox.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                  in(dependencies.Aks_sbox.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                  or(not(contains(dependencies.PreCheck.outputs['PreChecks.detect_merge_envs.mergeTargetEnvs'], ',${{ component.dependsOn }},')), in(dependencies.Aks_${{ component.dependsOn }}.result, 'Succeeded', 'SucceededWithIssues')),
+                  or(not(contains(dependencies.PreCheck.outputs['PreChecks.detect_merge_envs.mergeTargetEnvs'], ',sbox,')), in(dependencies.Aks_sbox.result, 'Succeeded', 'SucceededWithIssues')),
+                  or(ne('${{ parameters.action }}', 'apply'),
+                    and(
+                      in(dependencies.BootStrapClusters_${{ component.dependsOn }}.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                      in(dependencies.PipelineTests_${{ component.dependsOn }}.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                      in(dependencies.BootStrapClusters_sbox.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                      in(dependencies.PipelineTests_sbox.result, 'Succeeded', 'SucceededWithIssues', 'Skipped'),
+                      or(not(contains(dependencies.PreCheck.outputs['PreChecks.detect_merge_envs.mergeTargetEnvs'], ',${{ component.dependsOn }},')), in(dependencies.PipelineTests_${{ component.dependsOn }}.result, 'Succeeded', 'SucceededWithIssues')),
+                      or(not(contains(dependencies.PreCheck.outputs['PreChecks.detect_merge_envs.mergeTargetEnvs'], ',sbox,')), in(dependencies.PipelineTests_sbox.result, 'Succeeded', 'SucceededWithIssues'))
+                    ))
+                )),
+              or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')),
+              or(ne(variables['Build.Reason'], 'IndividualCI'), ne(variables['Build.SourceBranch'], 'refs/heads/main'), ne(dependencies.PreCheck.outputs['PreChecks.detect_merge_envs.mergeRunAllEnvs'], 'false'), contains(dependencies.PreCheck.outputs['PreChecks.detect_merge_envs.mergeTargetEnvs'], ',${{ component.env }},'))
+            )
         dependsOn:
           - PreCheck
           - ${{ if and(ne(component.env, 'sbox'), eq(parameters.action, 'apply')) }}:
@@ -209,6 +270,16 @@ stages:
               - Aks_${{ component.dependsOn }}
               - BootStrapClusters_${{ component.dependsOn }}
               - PipelineTests_${{ component.dependsOn }}
+          - ${{ if and(in(component.env, 'ptl', 'prod'), eq(parameters.action, 'apply')) }}:
+              - Network_sbox
+              - Managed_Identity_sbox
+              - Aks_sbox
+              - BootStrapClusters_sbox
+              - PipelineTests_sbox
+          - ${{ if and(in(component.env, 'ptl', 'prod'), ne(parameters.action, 'apply')) }}:
+              - Network_sbox
+              - Managed_Identity_sbox
+              - Aks_sbox
           - ${{ if and(ne(component.env, 'sbox'), ne(parameters.action, 'apply')) }}:
               - Network_${{ component.dependsOn }}
               - Managed_Identity_${{ component.dependsOn }}
@@ -232,7 +303,7 @@ stages:
             vmImage: $(hostedVmImage)
           ${{ else }}:
             name: $(selfHostedAgentPool)
-        condition: and(ne('${{ parameters.action }}', 'Destroy'), succeeded(), or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')))
+        condition: and(ne('${{ parameters.action }}', 'Destroy'), not(canceled()), in(dependencies.CheckingClusters_${{ component.env }}.result, 'Succeeded', 'SucceededWithIssues'), or(succeeded(), and(eq(variables['Build.Reason'], 'IndividualCI'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))), or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')))
         dependsOn:
           - CheckingClusters_${{ component.env }}
         jobs:
@@ -262,7 +333,7 @@ stages:
             vmImage: $(hostedVmImage)
           ${{ else }}:
             name: $(selfHostedAgentPool)
-        condition: and(succeeded(), or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')))
+        condition: and(not(canceled()), in(dependencies.Genesis_${{ component.env }}.result, 'Succeeded', 'SucceededWithIssues'), or(succeeded(), and(eq(variables['Build.Reason'], 'IndividualCI'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))), or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')))
         dependsOn:
           - Genesis_${{ component.env }}
         jobs:
@@ -327,7 +398,7 @@ stages:
             vmImage: $(hostedVmImage)
           ${{ else }}:
             name: $(selfHostedAgentPool)
-        condition: and(succeeded(), or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')))
+        condition: and(not(canceled()), in(dependencies.Network_${{ component.env }}.result, 'Succeeded', 'SucceededWithIssues'), or(succeeded(), and(eq(variables['Build.Reason'], 'IndividualCI'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))), or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')))
         dependsOn:
           - Network_${{ component.env }}
         jobs:
@@ -363,21 +434,22 @@ stages:
           - Managed_Identity_${{ component.env }}
         condition: |
           and(
+            not(canceled()),
+            in(dependencies.Managed_Identity_${{ component.env }}.result, 'Succeeded', 'SucceededWithIssues'),
+            or(succeeded(), and(eq(variables['Build.Reason'], 'IndividualCI'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))),
             or(ne(variables['Build.Reason'], 'PullRequest'), eq(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prRunAllEnvs'], 'true'), contains(dependencies.PreCheck.outputs['PreChecks.detect_pr_envs.prTargetEnvs'], ',${{ component.env }},')),
             or (
               and(
-                succeeded(),
                 in(variables['Build.Reason'], 'Manual', 'PullRequest'),
                 in('${{ parameters.cluster }}', '00', '01'),
                 eq(dependencies.CheckingClusters_${{ component.env }}.outputs['CheckingClusters.check_clusters.cluster_deploy'], '${{ parameters.cluster }}')
               ),
               and(
-                succeeded(),
                 in(variables['Build.Reason'], 'Manual', 'PullRequest'),
                 eq('${{ parameters.cluster }}', 'All')
               ),
-              and(succeeded(), in(variables['Build.Reason'], 'PullRequest', 'Manual')),
-              and(succeeded(), eq(variables['isMain'], true), eq(variables['isAutoTriggered'], true))
+              in(variables['Build.Reason'], 'PullRequest', 'Manual'),
+              and(eq(variables['isMain'], true), eq(variables['isAutoTriggered'], true))
             )
           )
         jobs:
@@ -437,7 +509,7 @@ stages:
             name: $(selfHostedAgentPool)
         dependsOn:
           - Aks_${{ component.env }}
-        condition: and(succeeded(), eq(variables['finalAction'], 'apply'))
+        condition: and(not(canceled()), in(dependencies.Aks_${{ component.env }}.result, 'Succeeded', 'SucceededWithIssues'), or(succeeded(), and(eq(variables['Build.Reason'], 'IndividualCI'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))), eq(variables['finalAction'], 'apply'))
         variables:
           clusters: ${{ parameters.cluster }}
         jobs:
@@ -475,7 +547,7 @@ stages:
             name: $(selfHostedAgentPool)
         dependsOn:
           - BootStrapClusters_${{ component.env }}
-        condition: and(succeeded(), eq(variables['finalAction'], 'apply'))
+        condition: and(not(canceled()), in(dependencies.BootStrapClusters_${{ component.env }}.result, 'Succeeded', 'SucceededWithIssues'), or(succeeded(), and(eq(variables['Build.Reason'], 'IndividualCI'), eq(variables['Build.SourceBranch'], 'refs/heads/main'))), eq(variables['finalAction'], 'apply'))
         jobs:
           - job: PipelineTests
             timeoutInMinutes: ${{ variables.timeoutInMinutes }}
