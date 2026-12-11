@@ -2,6 +2,7 @@
 set -euo pipefail
 
 detector="$(cd "$(dirname "$0")/.." && pwd)/detect-merge-envs.sh"
+summarizer="$(cd "$(dirname "$0")/.." && pwd)/summarize-merge-envs.sh"
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/bin" "$fixture/repo"
@@ -43,11 +44,15 @@ response() {
 }
 
 check() {
-  local name="$1" expected_all="$2" expected_targets="$3" output
+  local name="$1" expected_all="$2" expected_targets="$3" expected_reason="${4:-}" output
   output=$(bash "$detector")
   if [[ "$output" != *"variable=mergeRunAllEnvs;isOutput=true]${expected_all}"* ]] ||
      [[ "$output" != *"variable=mergeTargetEnvs;isOutput=true]${expected_targets}"* ]]; then
     printf 'Unexpected result for %s:\n%s\n' "$name" "$output" >&2
+    exit 1
+  fi
+  if [[ -n "$expected_reason" && "$output" != *"variable=mergeScopeReason;isOutput=true]${expected_reason}"* ]]; then
+    printf 'Unexpected reason for %s:\n%s\n' "$name" "$output" >&2
     exit 1
   fi
 }
@@ -57,16 +62,17 @@ git add . && git commit -qm aat
 export BUILD_SOURCEVERSION
 BUILD_SOURCEVERSION=$(git rev-parse HEAD)
 response aks-upgrade
-check single false ',aat,'
+check single false ',aat,' 'A labelled AKS upgrade changed only recognised environment var-files.'
 response other
-check unlabelled true ','
+check unlabelled true ',' 'Merged PR has no aks-upgrade label; retaining all environments.'
 response aks-upgrade
-CURL_FAIL=true check api-failure true ','
+CURL_FAIL=true check api-failure true ',' 'GitHub PR lookup failed; retaining all environments.'
 DIFF_FAIL=true check diff-failure true ','
 RESPONSE='[]' check missing-pr true ','
 RESPONSE='[{},{}]' check ambiguous-pr true ','
 RESPONSE='invalid' check invalid-response true ','
-BUILD_REASON=BatchedCI check batched true ','
+BUILD_REASON=BatchedCI check batched true ',' 'Batched CI can contain multiple changes; retaining all environments.'
+BUILD_REASON=Schedule check scheduled true ',' 'Scheduled builds do not use merge selection; retaining all environments.'
 GITHUB_TOKEN='' check missing-token true ','
 SELECTABLE_aat='' check unknown-environment true ','
 PARENT_prod=sbox check changed-dependencies true ','
@@ -115,4 +121,28 @@ git merge -q --no-ff feature -m merge
 BUILD_SOURCEVERSION=$(git rev-parse HEAD)
 response aks-upgrade
 check merge-commit false ',prod,'
+
+export ENVIRONMENT_COMPONENTS='[{"env":"sbox"},{"env":"aat"},{"env":"prod"}]'
+export FINAL_ACTION=apply ACTION_PARAMETER=plan CLUSTER=All
+summary=$(RUN_ALL=false TARGET_ENVS=',aat,prod,' SCOPE_REASON='Selected var-files.' bash "$summarizer")
+for expected in 'Selection: changed environments only' '  SKIP: sbox' '  RUN:  aat' '  RUN:  prod' 'Effective action: apply; action parameter: plan; cluster: All' 'Apply stages: bootstrap -> smoke tests'; do
+  if [[ "$summary" != *"$expected"* ]]; then
+    printf 'Missing summary output: %s\n%s\n' "$expected" "$summary" >&2
+    exit 1
+  fi
+done
+summary=$(RUN_ALL=true TARGET_ENVS=',' SCOPE_REASON='GitHub lookup failed.' bash "$summarizer")
+if [[ "$summary" != *'Selection: all environments'* || "$summary" != *'Reason: GitHub lookup failed.'* ||
+      "$summary" != *'  RUN:  sbox'* || "$summary" == *'  SKIP:'* ]]; then
+  printf 'Unexpected all-environments summary:\n%s\n' "$summary" >&2
+  exit 1
+fi
+if ENVIRONMENT_COMPONENTS='invalid' RUN_ALL=true TARGET_ENVS=',' SCOPE_REASON=test bash "$summarizer" >/dev/null 2>&1; then
+  echo "Invalid environment configuration unexpectedly produced a summary" >&2
+  exit 1
+fi
+if RUN_ALL=false TARGET_ENVS=',unknown,' SCOPE_REASON=test bash "$summarizer" >/dev/null 2>&1; then
+  echo "Unknown selected environment unexpectedly produced a summary" >&2
+  exit 1
+fi
 echo "Merge environment selection regression checks passed"

@@ -187,16 +187,7 @@ stages:
                 inputs:
                   scriptPath: '$(Build.SourcesDirectory)/cnp-azuredevops-libraries/scripts/detect-pr-envs.sh'
 
-          - template: steps/terraform-precheck.yaml@cnp-azuredevops-libraries
-            parameters:
-              keyvaultName: infra-vault-nonprod
-              keyvaultSecret: "azure-devops-sp-token"
-              serviceConnection: DCD-CFT-Sandbox-WIF
-              kvConnectedServiceName: DCD-CFT-Sandbox-WIF
-              projectName: ${{ variables.project }}
-              environment: sbox
-
-          - ${{ if and(eq(variables['Build.SourceBranch'], 'refs/heads/main'), in(variables['Build.Reason'], 'IndividualCI', 'BatchedCI')) }}:
+          - ${{ if and(eq(variables['Build.SourceBranch'], 'refs/heads/main'), in(variables['Build.Reason'], 'IndividualCI', 'BatchedCI', 'Schedule')) }}:
               - ${{ if eq(variables['Build.Reason'], 'IndividualCI') }}:
                   - task: AzureKeyVault@2
                     displayName: Get GitHub API token for merge scope
@@ -220,6 +211,28 @@ stages:
                     SELECTABLE_${{ component.env }}: 'true'
                     ${{ if ne(component.env, 'sbox') }}:
                       PARENT_${{ component.env }}: ${{ component.dependsOn }}
+              - task: Bash@3
+                displayName: Summarise main deployment scope
+                continueOnError: true
+                inputs:
+                  filePath: '$(Build.SourcesDirectory)/aks-cft-deploy/scripts/summarize-merge-envs.sh'
+                env:
+                  ENVIRONMENT_COMPONENTS: ${{ convertToJson(parameters.environment_components) }}
+                  RUN_ALL: $(detect_merge_envs.mergeRunAllEnvs)
+                  TARGET_ENVS: $(detect_merge_envs.mergeTargetEnvs)
+                  SCOPE_REASON: $(detect_merge_envs.mergeScopeReason)
+                  FINAL_ACTION: $(finalAction)
+                  ACTION_PARAMETER: ${{ parameters.action }}
+                  CLUSTER: ${{ parameters.cluster }}
+
+          - template: steps/terraform-precheck.yaml@cnp-azuredevops-libraries
+            parameters:
+              keyvaultName: infra-vault-nonprod
+              keyvaultSecret: "azure-devops-sp-token"
+              serviceConnection: DCD-CFT-Sandbox-WIF
+              kvConnectedServiceName: DCD-CFT-Sandbox-WIF
+              projectName: ${{ variables.project }}
+              environment: sbox
 
   - ${{ each component in parameters.environment_components }}:
       - stage: "CheckingClusters_${{ component.env }}"

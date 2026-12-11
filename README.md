@@ -64,6 +64,8 @@ Individual CI builds on `main` normally deploy all environments. To limit an AKS
 
 PreCheck runs all environments if the label is absent, any other file changed, a var-file was removed, the environment dependency configuration differs from the standard nine environments, or the PR, GitHub API or change scope cannot be verified. Batched CI runs all environments because the build can include more than one change. PR and manual runs retain their existing selection rules. Run the detector regression checks with `bash scripts/tests/detect-merge-envs.test.sh`.
 
+For automatic main runs, the early **Summarise main deployment scope** step lists the planned `RUN` and `SKIP` environments, the selection reason, action and cluster. This is a preview, not an approval gate: the pipeline continues unless it is cancelled or a later check fails.
+
 #### Selection and deployment workflow
 
 ```mermaid
