@@ -236,6 +236,37 @@ stages:
 
           - ${{ if eq(variables['Build.Reason'], 'PullRequest') }}:
               - task: Bash@3
+                displayName: Diagnose PR checkout (temporary)
+                continueOnError: true
+                inputs:
+                  targetType: inline
+                  script: |
+                    set -u
+                    repo="$(Build.SourcesDirectory)/aks-cft-deploy"
+                    sha="${BUILD_SOURCEVERSION:-}"
+                    echo "[PR diagnostic] Checkout: $repo"
+                    echo "[PR diagnostic] Build SHA: $sha"
+                    if [[ ! "$sha" =~ ^[a-fA-F0-9]{40}$ ]] ||
+                       ! git -C "$repo" rev-parse --is-inside-work-tree; then
+                      echo "##vso[task.logissue type=warning]PR checkout or build SHA is unavailable."
+                      exit 1
+                    fi
+                    echo "[PR diagnostic] Checkout HEAD:"
+                    git -C "$repo" rev-parse --verify HEAD
+                    echo "[PR diagnostic] Shallow checkout:"
+                    git -C "$repo" rev-parse --is-shallow-repository
+                    if git -C "$repo" rev-parse --verify "${sha}^{commit}"; then
+                      echo "[PR diagnostic] Build commit and parents from rev-list:"
+                      git -C "$repo" rev-list --parents -n 1 "$sha"
+                      if git -C "$repo" rev-parse --verify "${sha}^1^{commit}"; then
+                        echo "[PR diagnostic] First parent is available."
+                      else
+                        echo "##vso[task.logissue type=warning]First parent is unavailable."
+                      fi
+                    else
+                      echo "##vso[task.logissue type=warning]Build commit is unavailable in this checkout."
+                    fi
+              - task: Bash@3
                 name: preview_merge_envs
                 displayName: Preview main environment selection (temporary)
                 continueOnError: true
