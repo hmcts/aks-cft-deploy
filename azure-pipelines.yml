@@ -31,7 +31,7 @@ resources:
   repositories:
     - repository: cnp-azuredevops-libraries
       type: github
-      ref: refs/heads/DTSPO-34417-update-oidc-checker-connection
+      ref: refs/heads/master
       name: hmcts/cnp-azuredevops-libraries
       endpoint: "hmcts"
     - repository: cnp-flux-config
@@ -207,10 +207,7 @@ stages:
                     bash scripts/detect-merge-envs.sh
                 env:
                   GITHUB_TOKEN: $(github-api-token)
-                  ${{ each component in parameters.environment_components }}:
-                    SELECTABLE_${{ component.env }}: 'true'
-                    ${{ if ne(component.env, 'sbox') }}:
-                      PARENT_${{ component.env }}: ${{ component.dependsOn }}
+                  ENVIRONMENT_COMPONENTS: ${{ convertToJson(parameters.environment_components) }}
               - task: Bash@3
                 displayName: Summarise main deployment scope
                 continueOnError: true
@@ -283,13 +280,13 @@ stages:
               - Aks_${{ component.dependsOn }}
               - BootStrapClusters_${{ component.dependsOn }}
               - PipelineTests_${{ component.dependsOn }}
-          - ${{ if and(in(component.env, 'ptl', 'prod'), eq(parameters.action, 'apply')) }}:
+          - ${{ if and(ne(component.env, 'sbox'), ne(component.dependsOn, 'sbox'), eq(parameters.action, 'apply')) }}:
               - Network_sbox
               - Managed_Identity_sbox
               - Aks_sbox
               - BootStrapClusters_sbox
               - PipelineTests_sbox
-          - ${{ if and(in(component.env, 'ptl', 'prod'), ne(parameters.action, 'apply')) }}:
+          - ${{ if and(ne(component.env, 'sbox'), ne(component.dependsOn, 'sbox'), ne(parameters.action, 'apply')) }}:
               - Network_sbox
               - Managed_Identity_sbox
               - Aks_sbox
