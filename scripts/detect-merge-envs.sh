@@ -11,8 +11,7 @@ fallback() {
 }
 
 detect_scope() {
-  local repo sha response count parent_count diff_file file env_name pair expected_parent api_path
-  local mode="${DETECTION_MODE:-merge}" pr_number="${SYSTEM_PULLREQUEST_PULLREQUESTNUMBER:-}"
+  local repo sha response count parent_count diff_file file env_name pair expected_parent
   repo="${BUILD_REPOSITORY_NAME:-}"
   sha="${BUILD_SOURCEVERSION:-}"
 
@@ -24,11 +23,7 @@ detect_scope() {
     fallback "Scheduled builds do not use merge selection; retaining all environments."
     return
   fi
-  if [[ "$mode" == pr-preview && "${BUILD_REASON:-}" == PullRequest && "$pr_number" =~ ^[0-9]+$ ]]; then
-    api_path="pulls/${pr_number}"
-  elif [[ "$mode" == merge && "${BUILD_REASON:-}" == IndividualCI && "${BUILD_SOURCEBRANCH:-}" == refs/heads/main ]]; then
-    api_path="commits/${sha}/pulls?per_page=100"
-  else
+  if [[ "${BUILD_REASON:-}" != IndividualCI || "${BUILD_SOURCEBRANCH:-}" != refs/heads/main ]]; then
     fallback "Not an individual main CI build; retaining all environments."
     return
   fi
@@ -43,29 +38,15 @@ detect_scope() {
     -H "Accept: application/vnd.github+json" \
     -H "Authorization: Bearer ${GITHUB_TOKEN}" \
     -H "X-GitHub-Api-Version: 2022-11-28" \
-    "https://api.github.com/repos/${repo}/${api_path}"); then
+    "https://api.github.com/repos/${repo}/commits/${sha}/pulls?per_page=100"); then
     fallback "GitHub PR lookup failed; retaining all environments."
     return
-  fi
-  if [[ "$mode" == pr-preview ]]; then
-    if ! response=$(jq -ce 'if type == "object" then [.] else error("not an object") end' <<< "$response" 2>/dev/null); then
-      fallback "GitHub PR response is invalid; retaining all environments."
-      return
-    fi
   fi
   if ! count=$(jq -er 'if type == "array" then length else error("not an array") end' <<< "$response" 2>/dev/null); then
     fallback "GitHub PR response is invalid; retaining all environments."
     return
   fi
-  if [[ "$mode" == pr-preview ]]; then
-    if [[ "$count" != 1 ]] || ! jq -e --argjson number "$pr_number" '
-      .[0] | .number == $number and .state == "open" and .merged_at == null and
-      .base.ref == "main" and (.labels | type == "array" and all(.[]; (.name | type) == "string"))
-    ' <<< "$response" >/dev/null 2>&1; then
-      fallback "Open PR metadata is missing or invalid; retaining all environments."
-      return
-    fi
-  elif [[ "$count" != 1 ]] || ! jq -e --arg sha "$sha" '
+  if [[ "$count" != 1 ]] || ! jq -e --arg sha "$sha" '
       .[0] | .state == "closed" and .merged_at != null and
       .base.ref == "main" and .merge_commit_sha == $sha and
       (.labels | type == "array" and all(.[]; (.name | type) == "string"))
@@ -74,11 +55,7 @@ detect_scope() {
     return
   fi
   if ! jq -e '.[0].labels | any(.[]; .name == "aks-upgrade")' <<< "$response" >/dev/null; then
-    if [[ "$mode" == pr-preview ]]; then
-      fallback "PR has no aks-upgrade label; retaining all environments."
-    else
-      fallback "Merged PR has no aks-upgrade label; retaining all environments."
-    fi
+    fallback "Merged PR has no aks-upgrade label; retaining all environments."
     return
   fi
   if [[ "$(printenv SELECTABLE_sbox 2>/dev/null)" != true ]]; then
@@ -104,13 +81,6 @@ detect_scope() {
   read -r -a parents <<< "$parent_count"
   if (( ${#parents[@]} < 2 || ${#parents[@]} > 3 )); then
     fallback "Unexpected commit parent count; retaining all environments."
-    return
-  fi
-  if [[ "$mode" == pr-preview ]] &&
-     { (( ${#parents[@]} != 3 )) || ! jq -e --arg base "${parents[1]}" --arg head "${parents[2]:-}" '
-       .[0].base.sha == $base and .[0].head.sha == $head
-     ' <<< "$response" >/dev/null 2>&1; }; then
-    fallback "PR checkout does not match the current base and head; retaining all environments."
     return
   fi
   if ! diff_file=$(mktemp); then

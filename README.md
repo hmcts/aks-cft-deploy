@@ -66,8 +66,6 @@ PreCheck runs all environments if the label is absent, any other file changed, a
 
 For automatic main runs, the early **Summarise main deployment scope** step lists the planned `RUN` and `SKIP` environments, the selection reason, action and cluster. This is a preview, not an approval gate: the pipeline continues unless it is cancelled or a later check fails.
 
-PR runs also have a temporary advisory preview of the future main scope. It checks the current PR label and synthetic merge checkout; it does not change PR stage selection. The actual main result can differ if the PR, label, merge, CI run type or parameters change.
-
 #### Selection and deployment workflow
 
 ```mermaid

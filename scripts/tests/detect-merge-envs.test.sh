@@ -122,33 +122,6 @@ BUILD_SOURCEVERSION=$(git rev-parse HEAD)
 response aks-upgrade
 check merge-commit false ',prod,'
 
-preview_response=$(jq -cn --arg base "$(git rev-parse HEAD^1)" --arg head "$(git rev-parse HEAD^2)" \
-  '{number:928,state:"open",merged_at:null,base:{ref:"main",sha:$base},head:{sha:$head},labels:[{name:"aks-upgrade"}]}')
-DETECTION_MODE=pr-preview BUILD_REASON=PullRequest SYSTEM_PULLREQUEST_PULLREQUESTNUMBER=928 \
-  RESPONSE="$preview_response" check preview-selected false ',prod,'
-preview_unlabelled=$(jq -c '.labels = []' <<< "$preview_response")
-DETECTION_MODE=pr-preview BUILD_REASON=PullRequest SYSTEM_PULLREQUEST_PULLREQUESTNUMBER=928 \
-  RESPONSE="$preview_unlabelled" check preview-unlabelled true ','
-preview_stale=$(jq -c '.head.sha = "0000000000000000000000000000000000000000"' <<< "$preview_response")
-DETECTION_MODE=pr-preview BUILD_REASON=PullRequest SYSTEM_PULLREQUEST_PULLREQUESTNUMBER=928 \
-  RESPONSE="$preview_stale" check preview-stale true ','
-preview_wrong_base=$(jq -c '.base.ref = "other"' <<< "$preview_response")
-DETECTION_MODE=pr-preview BUILD_REASON=PullRequest SYSTEM_PULLREQUEST_PULLREQUESTNUMBER=928 \
-  RESPONSE="$preview_wrong_base" check preview-other-branch true ','
-DETECTION_MODE=pr-preview BUILD_REASON=PullRequest SYSTEM_PULLREQUEST_PULLREQUESTNUMBER=928 \
-  CURL_FAIL=true check preview-api-failure true ','
-
-git checkout -qb feature-mixed
-printf 'changed\n' >> components/main.tf
-git add . && git commit -qm mixed-preview
-git checkout -q "$base_branch"
-git merge -q --no-ff feature-mixed -m mixed-preview
-BUILD_SOURCEVERSION=$(git rev-parse HEAD)
-preview_mixed=$(jq -cn --arg base "$(git rev-parse HEAD^1)" --arg head "$(git rev-parse HEAD^2)" \
-  '{number:928,state:"open",merged_at:null,base:{ref:"main",sha:$base},head:{sha:$head},labels:[{name:"aks-upgrade"}]}')
-DETECTION_MODE=pr-preview BUILD_REASON=PullRequest SYSTEM_PULLREQUEST_PULLREQUESTNUMBER=928 \
-  RESPONSE="$preview_mixed" check preview-mixed true ','
-
 export ENVIRONMENT_COMPONENTS='[{"env":"sbox"},{"env":"aat"},{"env":"prod"}]'
 export FINAL_ACTION=apply ACTION_PARAMETER=plan CLUSTER=All
 summary=$(RUN_ALL=false TARGET_ENVS=',aat,prod,' SCOPE_REASON='Selected var-files.' bash "$summarizer")
@@ -158,11 +131,6 @@ for expected in 'Selection: changed environments only' '  SKIP: sbox' '  RUN:  a
     exit 1
   fi
 done
-preview_summary=$(PREVIEW=true RUN_ALL=false TARGET_ENVS=',aat,prod,' SCOPE_REASON='Selected var-files.' bash "$summarizer")
-if [[ "$preview_summary" != *'Advisory PR preview'* || "$preview_summary" != *'This does not change the PR run.'* ]]; then
-  printf 'Preview disclaimer missing:\n%s\n' "$preview_summary" >&2
-  exit 1
-fi
 summary=$(RUN_ALL=true TARGET_ENVS=',' SCOPE_REASON='GitHub lookup failed.' bash "$summarizer")
 if [[ "$summary" != *'Selection: all environments'* || "$summary" != *'Reason: GitHub lookup failed.'* ||
       "$summary" != *'  RUN:  sbox'* || "$summary" == *'  SKIP:'* ]]; then
