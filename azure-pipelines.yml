@@ -252,6 +252,7 @@ stages:
                     SELECTABLE_${{ component.env }}: 'true'
                     ${{ if ne(component.env, 'sbox') }}:
                       PARENT_${{ component.env }}: ${{ component.dependsOn }}
+                      
               - task: Bash@3
                 displayName: Summarise main deployment preview (temporary)
                 continueOnError: true
