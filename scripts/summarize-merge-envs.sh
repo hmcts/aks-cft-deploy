@@ -28,7 +28,12 @@ if [[ "$RUN_ALL" == false ]]; then
   done
 fi
 
-echo "=== Planned main pipeline scope ==="
+if [[ "${PREVIEW:-}" == true ]]; then
+  echo "=== Advisory PR preview of a future main run ==="
+  echo "This does not change the PR run. The merge, label, build type and parameters may change."
+else
+  echo "=== Planned main pipeline scope ==="
+fi
 echo "Reason: $SCOPE_REASON"
 echo "Effective action: ${FINAL_ACTION:-unknown}; action parameter: ${ACTION_PARAMETER:-unknown}; cluster: ${CLUSTER:-unknown}"
 if [[ "$RUN_ALL" == true ]]; then

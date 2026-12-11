@@ -234,6 +234,39 @@ stages:
               projectName: ${{ variables.project }}
               environment: sbox
 
+          - ${{ if eq(variables['Build.Reason'], 'PullRequest') }}:
+              - task: Bash@3
+                name: preview_merge_envs
+                displayName: Preview main environment selection (temporary)
+                continueOnError: true
+                inputs:
+                  targetType: inline
+                  script: |
+                    cd "$(Build.SourcesDirectory)/aks-cft-deploy"
+                    bash scripts/detect-merge-envs.sh
+                env:
+                  DETECTION_MODE: pr-preview
+                  SYSTEM_PULLREQUEST_PULLREQUESTNUMBER: $(System.PullRequest.PullRequestNumber)
+                  GITHUB_TOKEN: $(github-api-token)
+                  ${{ each component in parameters.environment_components }}:
+                    SELECTABLE_${{ component.env }}: 'true'
+                    ${{ if ne(component.env, 'sbox') }}:
+                      PARENT_${{ component.env }}: ${{ component.dependsOn }}
+              - task: Bash@3
+                displayName: Summarise main deployment preview (temporary)
+                continueOnError: true
+                inputs:
+                  filePath: '$(Build.SourcesDirectory)/aks-cft-deploy/scripts/summarize-merge-envs.sh'
+                env:
+                  PREVIEW: 'true'
+                  ENVIRONMENT_COMPONENTS: ${{ convertToJson(parameters.environment_components) }}
+                  RUN_ALL: $(preview_merge_envs.mergeRunAllEnvs)
+                  TARGET_ENVS: $(preview_merge_envs.mergeTargetEnvs)
+                  SCOPE_REASON: $(preview_merge_envs.mergeScopeReason)
+                  FINAL_ACTION: apply
+                  ACTION_PARAMETER: ${{ parameters.action }}
+                  CLUSTER: ${{ parameters.cluster }}
+
   - ${{ each component in parameters.environment_components }}:
       - stage: "CheckingClusters_${{ component.env }}"
         displayName: "Checking Clusters for ${{ component.env }}"
