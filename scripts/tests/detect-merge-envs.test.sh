@@ -168,6 +168,33 @@ FILES_RESPONSE=$(jq -cn '[{filename:"environments/network/prod.tfvars",status:"m
 DETAIL_RESPONSE=$(jq -c '.changed_files = 1' <<< "$DETAIL_RESPONSE")
 check incomplete-pr-scope true ','
 
+rebase_base=$(git rev-parse HEAD)
+printf 'temporary change\n' >> components/main.tf
+printf 'temporary change\n' >> environments/aks/aat.tfvars
+git add . && git commit -qm temporary-changes
+git show "${rebase_base}:components/main.tf" > components/main.tf
+git show "${rebase_base}:environments/aks/aat.tfvars" > environments/aks/aat.tfvars
+printf 'final change\n' >> environments/network/prod.tfvars
+git add . && git commit -qm revert-temporary-changes
+BUILD_SOURCEVERSION=$(git rev-parse HEAD)
+response aks-upgrade
+FILES_RESPONSE=$(jq -cn '[{filename:"environments/network/prod.tfvars",status:"modified"}]')
+DETAIL_RESPONSE=$(jq -c --arg base "$rebase_base" '.base.sha = $base | .changed_files = 1' <<< "$DETAIL_RESPONSE")
+check reverted-intermediate-changes false ',prod,'
+FILES_RESPONSE=$(jq -cn '[{filename:"environments/aks/aat.tfvars",status:"modified"},{filename:"environments/network/prod.tfvars",status:"modified"}]')
+DETAIL_RESPONSE=$(jq -c '.changed_files = 2' <<< "$DETAIL_RESPONSE")
+check selection-uses-final-diff false ',prod,'
+unrelated_base=$(printf 'unrelated\n' | git commit-tree 'HEAD^{tree}')
+DETAIL_RESPONSE=$(jq -c --arg base "$unrelated_base" '.base.sha = $base' <<< "$DETAIL_RESPONSE") \
+  check unrelated-base true ',' 'Cannot verify the final merged changes; retaining all environments.'
+
+git commit -qm no-final-changes --allow-empty
+BUILD_SOURCEVERSION=$(git rev-parse HEAD)
+response aks-upgrade
+FILES_RESPONSE=$(jq -cn '[{filename:"environments/network/prod.tfvars",status:"modified"}]')
+DETAIL_RESPONSE=$(jq -c '.changed_files = 1' <<< "$DETAIL_RESPONSE")
+check empty-final-diff true ',' 'Final merged changes are empty; retaining all environments.'
+
 for component in aks aks-mis managed-identity network-rg network; do
   printf 'initial\n' > "environments/$component/qa.tfvars"
 done

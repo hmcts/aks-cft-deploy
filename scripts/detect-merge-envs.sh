@@ -19,7 +19,7 @@ api_get() {
 
 detect_scope() {
   local repo sha response count parent_count diff_file file env_name
-  local environments pr_number details base_sha expected_files page page_count found seen cursor steps parent directory
+  local environments pr_number details base_sha expected_files page page_count found seen directory
   repo="${BUILD_REPOSITORY_NAME:-}"
   sha="${BUILD_SOURCEVERSION:-}"
 
@@ -76,7 +76,7 @@ detect_scope() {
   base_sha=$(jq -r '.base.sha' <<< "$details")
   expected_files=$(jq -r '.changed_files' <<< "$details")
   if [[ "$base_sha" == "$sha" ]]; then
-    fallback "Cannot verify the complete merged PR history; retaining all environments."
+    fallback "Cannot verify the final merged changes; retaining all environments."
     return
   fi
 
@@ -163,46 +163,36 @@ detect_scope() {
         rm -f "$diff_file"
         return
       fi
-      env_name="${BASH_REMATCH[2]}"
       seen+="${file}"$'\n'
-      if [[ "$targets" != *",${env_name},"* ]]; then
-        targets+="${env_name},"
-      fi
     done < <(jq -j '.[] | .filename, "\u0000"' <<< "$response")
     found=$((found + page_count))
     page=$((page + 1))
   done
 
-  # Include every first-parent change since the PR base, including rebased commits.
-  cursor="$sha"
-  steps=0
-  while [[ "$cursor" != "$base_sha" ]]; do
-    steps=$((steps + 1))
-    if (( steps > 500 )) ||
-       ! parent_count=$(git rev-list --parents -n 1 "$cursor") ||
-       [[ "$parent_count" != "$cursor "* ]]; then
-      fallback "Cannot verify the complete merged PR history; retaining all environments."
+  if ! git merge-base --is-ancestor "$base_sha" "$sha" ||
+     ! git diff --no-renames --name-only -z "$base_sha" "$sha" -- > "$diff_file"; then
+    fallback "Cannot verify the final merged changes; retaining all environments."
+    rm -f "$diff_file"
+    return
+  fi
+  while IFS= read -r -d '' file; do
+    if [[ "$seen" != *$'\n'"$file"$'\n'* ]]; then
+      printf 'Unverified merged change: %q\n' "$file"
+      fallback "Final merged changes include files outside the PR file list; retaining all environments."
       rm -f "$diff_file"
       return
     fi
-    read -r -a parents <<< "$parent_count"
-    parent="${parents[1]}"
-    if ! git diff --no-renames --name-only -z "$parent" "$cursor" -- > "$diff_file"; then
-      fallback "Cannot inspect merged changes; retaining all environments."
-      rm -f "$diff_file"
-      return
+    env_name="${file##*/}"
+    env_name="${env_name%.tfvars}"
+    if [[ "$targets" != *",${env_name},"* ]]; then
+      targets+="${env_name},"
     fi
-    while IFS= read -r -d '' file; do
-      if [[ "$seen" != *$'\n'"$file"$'\n'* ]]; then
-        printf 'Unverified merged change: %q\n' "$file"
-        fallback "Merged history includes changes outside the PR file list; retaining all environments."
-        rm -f "$diff_file"
-        return
-      fi
-    done < "$diff_file"
-    cursor="$parent"
-  done
+  done < "$diff_file"
   rm -f "$diff_file"
+  if [[ "$targets" == "," ]]; then
+    fallback "Final merged changes are empty; retaining all environments."
+    return
+  fi
   run_all=false
   reason="A labelled AKS upgrade changed only recognised environment var-files."
   echo "aks-upgrade var-file changes select: $targets"
