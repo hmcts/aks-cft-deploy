@@ -449,8 +449,6 @@ stages:
               - template: steps/update-oidc-issuer-url.yaml@cnp-azuredevops-libraries
                 parameters:
                   serviceConnection: ${{ component.serviceConnection }}
-                  keyvaultServiceConnection: DTS-CFTPTL-INTSVC-WIF
-                  kvConnectedServiceName: DCD-CFT-Sandbox-WIF
                   environment: ${{ component.env }}
                   cluster: ${{ parameters.cluster }}
                   fluxConfigRepo: cnp-flux-config
