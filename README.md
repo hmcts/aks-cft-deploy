@@ -58,6 +58,76 @@ Use manual runs when testing:
 
 PR environment detection now fails fast. If target branch fetch or git checkout detection fails, PreCheck fails immediately instead of silently running sbox-only.
 
+### Opt-in AKS upgrade scope on main
+
+Individual CI builds on `main` normally deploy all environments. To limit an AKS upgrade to changed environments, label its PR `aks-upgrade` before merging. The PR must change only recognised `environments/<component>/<environment>.tfvars` files. PreCheck checks the merged PR's complete file list against the final changes from the PR base to the build commit. Changes made and reverted in intermediate commits do not affect selection. Each selected environment still runs its full deployment, bootstrap, smoke tests and approvals.
+
+PreCheck runs all environments if the label is absent, any other file changed, a var-file was removed, configured environments and var-files do not match, or the PR, GitHub API or change scope cannot be verified. Supported dependencies have `sbox` as the root and at most two levels below it. If the PR base predates unrelated changes that remain in the final tree, those changes can also cause the all-environments fallback. Batched CI runs all environments because the build can include more than one change. PR and manual runs retain their existing selection rules. Run the detector regression checks with `bash scripts/tests/detect-merge-envs.test.sh`.
+
+For automatic main runs, the early **Summarise main deployment scope** step lists the planned `RUN` and `SKIP` environments, the selection reason, action and cluster. This is a preview, not an approval gate: the pipeline continues unless it is cancelled or a later check fails.
+
+#### Selection and deployment workflow
+
+```mermaid
+flowchart TD
+    Start["Pipeline starts"] --> Reason{"Run type"}
+    Reason -->|"PR"| PR["Existing PR environment detection"]
+    Reason -->|"Manual"| Manual["Existing manual-run behaviour"]
+    Reason -->|"Batched CI on main"| All["Run all environments"]
+    Reason -->|"Individual CI on main"| Lookup["PreCheck: look up build SHA on GitHub"]
+    Reason -->|"Other runs"| Existing["Existing run behaviour"]
+
+    Lookup --> PRMatch{"Exactly one matching<br/>merged PR to main?"}
+    PRMatch -->|"No or API failure"| All
+    PRMatch -->|"Yes"| Label{"PR has aks-upgrade label?"}
+    Label -->|"No"| All
+    Label -->|"Yes"| Config{"Expected environment<br/>dependencies available?"}
+    Config -->|"No"| All
+    Config -->|"Yes"| Changes["Inspect the complete PR file list"]
+    Changes --> Scope{"Only recognised, existing<br/>environment var-files changed?"}
+    Scope -->|"No, empty or uncertain"| All
+    Scope -->|"Yes"| Final{"Final merged changes verifiable<br/>against the PR file list?"}
+    Final -->|"No"| All
+    Final -->|"Yes"| Selected["Select the changed environments"]
+
+    All --> ForEach{"For each environment:<br/>selected to run?"}
+    Selected --> ForEach
+    ForEach -->|"No"| Skip["Skip environment"]
+    ForEach -->|"Yes"| Dependencies{"Required selected<br/>predecessors succeeded?"}
+    Dependencies -->|"No or cancelled"| Block["Do not start this environment"]
+    Dependencies -->|"Yes; unselected predecessors may be skipped"| Check["Check clusters"]
+    Check --> Genesis["Genesis"]
+    Genesis --> Network["Network"]
+    Network --> Identity["Managed identity"]
+    Identity --> AKS["AKS and AKS managed identities"]
+    AKS --> Apply{"Effective action is apply?"}
+    Apply -->|"Yes"| Bootstrap["Bootstrap"]
+    Bootstrap --> Smoke["Smoke tests"]
+    Apply -->|"No"| Done["Plan complete"]
+```
+
+The diagram shows the main CI selection path. PR and manual runs use their existing paths. A failure in a selected environment's deployment chain stops its dependent stages. Existing approvals still apply.
+
+The environment dependency graph is fixed when the pipeline is created. An arrow means the downstream environment waits for the upstream environment **if it is selected**. An unselected predecessor may be skipped for an opted-in upgrade.
+
+```mermaid
+flowchart LR
+    sbox --> preview
+    sbox --> demo
+    sbox --> ithc
+    sbox --> perftest
+    sbox --> aat
+    sbox --> ptlsbox
+    aat --> prod
+    ptlsbox --> ptl
+    sbox -. "also checked" .-> prod
+    sbox -. "also checked" .-> ptl
+```
+
+For example, a `prod`-only change skips `sbox` and `aat`. If both `aat` and `prod` are selected, `prod` waits for the required `aat` stages. If `sbox` and `prod` are selected but `aat` is not, `prod` still waits for the required `sbox` stages.
+
+The pipeline uses the **action parameter** to choose how far cross-environment dependencies wait: `plan` waits through AKS, while `apply` also waits for bootstrap and smoke tests. Main CI sets the effective action to `apply`, even when the action parameter is `plan`.
+
 ## Agent pool selection
 
 No implicit default pool is used. All stages now resolve pool from the agentPoolType parameter:
